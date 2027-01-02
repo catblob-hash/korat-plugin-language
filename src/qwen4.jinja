@@ -1,0 +1,78 @@
+{#- Qwen4's chat format: an effort in the first system message, what every turn thought, results in the order of their calls. `keep()` stands where a prompt is worth keeping for the next one
+    that begins alike (docs/kernels.md). -#}
+{%- macro text(m) -%}
+  {%- if m.content and m.content is not string -%}
+    {%- for p in m.content -%}
+      {{- '<|vision_start|><|image_pad|><|vision_end|>' if p.type == 'image' else '<|vision_start|><|video_pad|><|vision_end|>' if p.type == 'video' else p.text -}}
+    {%- endfor -%}
+  {%- else -%}
+    {{- m.content or '' -}}
+  {%- endif -%}
+{%- endmacro -%}
+{%- macro call(c) -%}
+  {{- '<tool_call>\n<function=' + c.function.name + '>\n' -}}
+  {%- if c.function.arguments is mapping -%}
+    {%- for k, v in c.function.arguments | items -%}
+      {{- '<parameter=' + k + '>\n' + (v if v is string else v | tojson) + '\n</parameter>\n' -}}
+    {%- endfor -%}
+  {%- endif -%}
+  {{- '</function>\n</tool_call>' -}}
+{%- endmacro -%}
+{%- set ns = namespace(seen=false, question=0, more=false, lead=false, ids=[], run=[]) -%}
+{%- for m in messages -%}
+  {%- if m.content and m.content is not string -%}{%- set ns.seen = true -%}{%- endif -%}
+  {%- if m.role == 'user' -%}{%- set ns.question = loop.index0 -%}{%- endif -%}
+  {%- if m.role in ['system', 'assistant'] -%}{%- set ns.more = true -%}{%- endif -%}
+{%- endfor -%}
+{%- macro result(m) -%}
+  {{- '<|im_start|>tool\n' + (text(m) | trim if ns.seen else text(m)) + '\n<|im_end|>\n' -}}
+{%- endmacro -%}
+{%- set e = (reasoning_effort if reasoning_effort is string else 'high') | lower -%}
+{%- set e = 'off' if e in ['off', 'none'] else 'low' if e in ['low', 'minimal'] else 'xhigh' if e in ['xhigh', 'max'] else 'high' -%}
+{{- '<|im_start|>system\nReasoning effort is set to ' + e + '.' -}}
+{%- if tools -%}
+  {{- '\n\n# Tools\n\nYou may call one or more functions to assist with the user query.\n\nYou are provided with function signatures within <tools></tools> XML tags:\n<tools>\n' -}}
+  {%- for t in tools -%}
+    {{- (t | tojson) + '\n' -}}
+  {%- endfor -%}
+  {{- '</tools>\n\nIf you choose to call a function, use exactly this format:\n<tool_call>\n<function={function-name}>\n<parameter={parameter-name}>\n{parameter-value}\n</parameter>\n</function>\n</tool_call>' -}}
+  {%- set ns.lead = true -%}
+{%- endif -%}
+{{- '<|im_end|>\n' -}}
+{%- for m in messages -%}
+  {%- set t = text(m) -%}
+  {%- if ns.seen -%}{%- set t = t | trim -%}{%- endif -%}
+  {%- if ns.lead and m.role != 'system' -%}
+    {#- (the functions and the system message are long and the same in every conversation with them) -#}
+    {{- keep() -}}
+    {%- set ns.lead = false -%}
+  {%- endif -%}
+  {%- if m.role == 'assistant' -%}
+    {%- set ns.ids = m.tool_calls | default([], true) | map(attribute='id') | list -%}
+    {%- set kept = preserve_thinking is not defined or preserve_thinking != false or loop.index0 >= ns.question -%}
+    {{- '<|im_start|>assistant\n<think>' + ((m.reasoning_content or '') | trim if kept else '') + '</think>' + t | trim -}}
+    {%- for c in m.tool_calls or [] -%}
+      {{- call(c) -}}
+    {%- endfor -%}
+    {{- '<|im_end|>\n' -}}
+  {%- elif m.role == 'tool' -%}
+    {%- set ns.run = ns.run + [m] -%}
+    {%- if loop.last or loop.nextitem.role != 'tool' -%}
+      {%- if ns.run | rejectattr('tool_call_id', 'in', ns.ids) | list -%}
+        {%- for r in ns.run -%}{{- result(r) -}}{%- endfor -%}
+      {%- else -%}
+        {%- for id in ns.ids | unique -%}
+          {%- for r in ns.run if r.tool_call_id == id -%}{{- result(r) -}}{%- endfor -%}
+        {%- endfor -%}
+      {%- endif -%}
+      {%- set ns.run = [] -%}
+    {%- endif -%}
+  {%- else -%}
+    {{- '<|im_start|>' + m.role + '\n' + t + '<|im_end|>\n' -}}
+  {%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+  {{- '<|im_start|>assistant\n' -}}
+  {%- if ns.more -%}{{- keep() -}}{%- endif -%}
+  {{- '<think>' + ('</think>' if e == 'off' else '') -}}
+{%- endif -%}

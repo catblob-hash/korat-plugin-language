@@ -1,0 +1,73 @@
+{#- Qwen3.5's chat format. `keep()` stands where a prompt is worth keeping for the next one that begins alike (docs/kernels.md). -#}
+{%- macro text(m) -%}
+  {%- if m.content and m.content is not string -%}
+    {%- for p in m.content -%}
+      {{- '<|vision_start|><|image_pad|><|vision_end|>' if p.type == 'image' else '<|vision_start|><|video_pad|><|vision_end|>' if p.type == 'video' else p.text -}}
+    {%- endfor -%}
+  {%- else -%}
+    {{- m.content or '' -}}
+  {%- endif -%}
+{%- endmacro -%}
+{%- macro call(c, first) -%}
+  {{- ('' if first else '\n') + '<tool_call>\n<function=' + c.function.name + '>\n' -}}
+  {%- if c.function.arguments is mapping -%}
+    {%- for k, v in c.function.arguments | items -%}
+      {{- '<parameter=' + k + '>\n' + (v if v is string else v | tojson) + '\n</parameter>\n' -}}
+    {%- endfor -%}
+  {%- endif -%}
+  {{- '</function>\n</tool_call>' -}}
+{%- endmacro -%}
+{%- set ns = namespace(seen=false, question=none, more=false) -%}
+{%- for m in messages -%}
+  {%- if m.content and m.content is not string -%}{%- set ns.seen = true -%}{%- endif -%}
+  {%- if m.role == 'user' -%}{%- set ns.question = loop.index0 -%}{%- endif -%}
+  {%- if m.role in ['system', 'assistant'] -%}{%- set ns.more = true -%}{%- endif -%}
+{%- endfor -%}
+{%- set own = messages and messages[0].role == 'system' -%}
+{%- if tools -%}
+  {{- '<|im_start|>system\n# Tools\n\nYou have access to the following functions:\n\n<tools>' -}}
+  {%- for t in tools -%}
+    {{- '\n' + (t | tojson) -}}
+  {%- endfor -%}
+  {{- '\n</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n<parameter=example_parameter_2>\nThis is the value for the second parameter\nthat can span\nmultiple lines\n</parameter>\n</function>\n</tool_call>\n\n<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n- Required parameters MUST be specified\n- You may provide optional reasoning for your function call in natural language BEFORE the function call, but NOT after\n- If there is no function call available, answer the question like normal with your current knowledge and do not tell the user about function calls\n</IMPORTANT>' -}}
+  {%- if own and text(messages[0]) | trim -%}
+    {{- '\n\n' + text(messages[0]) | trim -}}
+  {%- endif -%}
+  {{- '<|im_end|>\n' -}}
+  {%- if messages | length > (1 if own else 0) -%}{{- keep() -}}{%- endif -%}
+{%- endif -%}
+{%- for m in messages -%}
+  {%- set t = text(m) -%}
+  {%- if ns.seen -%}{%- set t = t | trim -%}{%- endif -%}
+  {%- if tools and own and loop.first -%}
+  {%- elif m.role == 'tool' -%}
+    {%- if loop.first or loop.previtem.role != 'tool' -%}
+      {{- '<|im_start|>user' -}}
+    {%- endif -%}
+    {{- '\n<tool_response>\n' + t | trim + '\n</tool_response>' -}}
+    {%- if loop.last or loop.nextitem.role != 'tool' -%}
+      {{- '<|im_end|>\n' -}}
+    {%- endif -%}
+  {%- elif m.role == 'assistant' -%}
+    {{- '<|im_start|>assistant\n' -}}
+    {%- if ns.question is not none and loop.index0 > ns.question -%}
+      {{- '<think>\n' + (m.reasoning_content or '') | trim + '\n</think>\n\n' -}}
+    {%- endif -%}
+    {{- t | trim -}}
+    {%- if m.tool_calls -%}
+      {%- if t | trim -%}{{- '\n\n' -}}{%- endif -%}
+      {%- for c in m.tool_calls -%}
+        {{- call(c, loop.first) -}}
+      {%- endfor -%}
+    {%- endif -%}
+    {{- '<|im_end|>\n' -}}
+  {%- else -%}
+    {{- '<|im_start|>' + m.role + '\n' + t + '<|im_end|>\n' -}}
+    {%- if own and loop.first and not loop.last -%}{{- keep() -}}{%- endif -%}
+  {%- endif -%}
+{%- endfor -%}
+{%- if add_generation_prompt -%}
+  {{- '<|im_start|>assistant\n' -}}
+  {%- if ns.more -%}{{- keep() -}}{%- endif -%}
+  {{- '<think>\n\n</think>\n\n' if enable_thinking is defined and not enable_thinking else '<think>\n' -}}
+{%- endif -%}

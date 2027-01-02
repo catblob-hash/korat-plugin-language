@@ -1,0 +1,91 @@
+{
+  "name": "language-model-executor",
+  "version": "1.0.0",
+  "title": "Language Model Executor",
+  "author": "Korat",
+  "licence": "Apache-2.0",
+  "needs": {"network": 1},
+  "about": "Load a local language or vision model for text generation, chat or an API service. Supports GGUF and safetensors.",
+  "language": {"describe": "describe"},
+  "nodes": [
+    {
+      "key": "load-llm", "title": "加载 LLM", "category": "模型", "icon": "BrainCircuit", "about": "语言模型（LLM、VLM）和它的 LoRA，给文本生成和 LLM 服务用；精度、上下文、缓存、采样默认值都写在启动参数里", "width": 320, "model": ["v.model", "first"],
+      "out": [
+        {"key": "llm", "name": "LLM", "type": "llm"}
+      ],
+      "options": [
+        {"key": "model", "name": "模型", "kind": "choice", "from": "pick([models.llm, models.text_encoders], models.fit.language)", "auto": true},
+        {"key": "loras", "name": "LoRA", "kind": "loras", "from": "where(models.loras, it.family == 'lm')", "show": "m.role == 'llm' and some(models.loras, it.family == 'lm')", "row": [{"key": "merged", "name": "合并到权重", "kind": "toggle", "start": false}]},
+        {"key": "args", "name": "启动参数", "kind": "text", "lines": true, "start": "--compress", "form": "--dense int8/bf16 --ctx 65536 --spec mtp:3", "advanced": true},
+        {"key": "args_doc", "name": "启动参数文档", "kind": "link", "url": "https://getkorat.com/docs/llm-options", "advanced": true}
+      ],
+      "run": {"language": "load"}
+    },
+    {
+      "key": "text-gen", "title": "文本生成", "category": "文本", "icon": "Bot", "about": "语言模型（LLM、VLM）回答提示词，思考和回复分两个输出；能看图、看视频的模型有相应的输入。一批图像默认一张问一次", "width": 340, "ends": true, "anew": true, "model": ["in.llm"],
+      "in": [
+        {"key": "llm", "name": "LLM", "type": "llm"},
+        {"key": "image_1", "name": "image_1", "type": "image", "optional": true, "show": "not m or 'image' in m.takes", "insist": true},
+        {"key": "image_2", "name": "image_2", "type": "image", "optional": true, "more": true, "show": "not m or 'image' in m.takes", "insist": true},
+        {"key": "image_3", "name": "image_3", "type": "image", "optional": true, "more": true, "show": "not m or 'image' in m.takes", "insist": true},
+        {"key": "image_4", "name": "image_4", "type": "image", "optional": true, "more": true, "show": "not m or 'image' in m.takes", "insist": true},
+        {"key": "images", "name": "images", "type": "image", "optional": true, "show": "false"},
+        {"key": "video", "name": "视频", "type": "video", "optional": true, "show": "'video' in m.takes", "insist": true},
+        {"key": "prompt", "name": "提示词", "type": "text", "optional": true, "option": "prompt"},
+        {"key": "system", "name": "系统提示词", "type": "text", "optional": true, "option": "system"}
+      ],
+      "out": [
+        {"key": "thinking", "name": "思考", "type": "text", "show": "m.thinks != false"},
+        {"key": "reply", "name": "回复", "type": "text"}
+      ],
+      "options": [
+        {"key": "prompt", "name": "提示词", "kind": "text", "lines": true},
+        {"key": "system", "name": "系统提示词", "kind": "text", "lines": true},
+        {"key": "together", "name": "整批图像一起输入", "kind": "toggle", "start": false, "show": "in.image_1 or in.image_2 or in.image_3 or in.image_4"},
+        {"key": "args", "name": "启动参数", "kind": "text", "lines": true, "form": "--temp 0.7 --top-k 20 --reasoning-effort off", "advanced": true},
+        {"key": "args_doc", "name": "启动参数文档", "kind": "link", "url": "https://getkorat.com/docs/llm-options", "advanced": true}
+      ],
+      "run": {"language": "answer"}
+    },
+    {
+      "key": "llm-serve", "title": "LLM 服务", "category": "服务", "icon": "Waypoints", "about": "让别的程序用这个语言模型：接到网关上，按选的 API 协议应答。Korat 自己的 Agent 不接网关也能用", "width": 300, "model": ["in.llm"],
+      "in": [
+        {"key": "gateway", "name": "网关", "type": "gateway", "optional": true},
+        {"key": "llm", "name": "LLM", "type": "llm"}
+      ],
+      "options": [
+        {"key": "enabled", "name": "启用", "kind": "toggle", "start": true, "socket": false},
+        {"key": "name", "name": "名称", "kind": "text", "socket": false},
+        {"key": "protocol", "name": "API 协议", "kind": "choice", "of": ["全部", "OpenAI Chat Completions", "OpenAI Responses", "Anthropic Messages"], "start": "全部", "socket": false}
+      ],
+      "run": {"service": "llm"}
+    }
+  ],
+  "words": {
+    "en": {
+      "加载 LLM": "Load LLM",
+      "模型": "model",
+      "语言模型（LLM、VLM）和它的 LoRA，给文本生成和 LLM 服务用；精度、上下文、缓存、采样默认值都写在启动参数里": "A language model (LLM, VLM) and its LoRAs, for Text Generation and LLM Service; its precision, context, caches and sampling defaults are written in the startup options",
+      "合并到权重": "Merge into weights",
+      "启动参数": "Startup options",
+      "启动参数文档": "Startup options docs",
+      "文本生成": "Text Generation",
+      "文本": "Text",
+      "语言模型（LLM、VLM）回答提示词，思考和回复分两个输出；能看图、看视频的模型有相应的输入。一批图像默认一张问一次": "A language model (LLM, VLM) answers the prompt; its thinking and its reply are outputs of their own. Models that see have inputs for images and videos. A batch of images is asked about one by one unless told otherwise",
+      "视频": "video",
+      "提示词": "prompt",
+      "系统提示词": "system prompt",
+      "思考": "thinking",
+      "回复": "reply",
+      "整批图像一起输入": "Whole batch in one prompt",
+      "LLM 服务": "LLM Service",
+      "服务": "Services",
+      "让别的程序用这个语言模型：接到网关上，按选的 API 协议应答。Korat 自己的 Agent 不接网关也能用": "Lets other programs use this language model: wired to a gateway, it answers in the API protocol picked here. Korat's own Agent has it without a gateway",
+      "网关": "Gateway",
+      "启用": "Enable",
+      "名称": "Name",
+      "API 协议": "API protocol",
+      "全部": "All"
+    }
+  }
+}
